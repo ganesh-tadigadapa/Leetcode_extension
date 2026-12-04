@@ -1,6 +1,12 @@
 // End-to-end test of the service worker logic with an in-memory chrome.* and a fake GitHub API.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+
+const blobSha = (text) => {
+  const body = Buffer.from(text, 'utf8');
+  return createHash('sha1').update(Buffer.concat([Buffer.from(`blob ${body.length}\0`), body])).digest('hex');
+};
 
 // ---------- fake chrome ----------
 function makeArea(name, listeners) {
@@ -70,13 +76,14 @@ globalThis.fetch = async (url, init = {}) => {
     return json(200, { full_name: 'ganesh-tadigadapa/DSA_007', default_branch: 'main', private: false, permissions: { push: true }, html_url: 'https://github.com/ganesh-tadigadapa/DSA_007' });
   }
   if (u.pathname === '/repos/ganesh-tadigadapa/DSA_007/git/trees/main') {
-    return json(200, { truncated: false, tree: Object.keys(repoFiles).map((path) => ({ path, type: 'blob' })) });
+    return json(200, { truncated: false, tree: Object.entries(repoFiles).map(([path, text]) => ({ path, type: 'blob', sha: blobSha(text) })) });
   }
   const m = u.pathname.match(/^\/repos\/ganesh-tadigadapa\/DSA_007\/contents\/(.+)$/);
   if (m && method === 'PUT') {
     const path = decodeURIComponent(m[1]);
     const body = JSON.parse(init.body);
     if (repoFiles[path] && !body.sha) return json(422, { message: 'Invalid request.\n\n"sha" wasn\'t supplied.' });
+    if (body.sha && (!repoFiles[path] || blobSha(repoFiles[path]) !== body.sha)) return json(409, { message: `${path} does not match ${body.sha}` });
     repoFiles[path] = Buffer.from(body.content, 'base64').toString('utf8');
     return json(201, {
       content: { path, html_url: `https://github.com/ganesh-tadigadapa/DSA_007/blob/main/${path}` },
@@ -200,4 +207,84 @@ test('bad token surfaces a readable GitHub error', async () => {
   const res = await send({ type: 'TEST_CONNECTION' });
   assert.equal(res.result.state, 'error');
   assert.match(res.result.message, /rejected the token/);
+});
+
+// ---------- re-solving a problem that is already in the repo ----------
+
+async function acceptedDuplicate(id, newCode = 'NEW SOLUTION') {
+  repoFiles['LeetCode/Arrays/283_Move_Zeroes.cpp'] = 'OLD SOLUTION\n';
+  await send({ type: 'PROBLEM', problem }, TAB);
+  await send({ type: 'ACCEPTED', submission: { id, slug: 'move-zeroes', lang: 'cpp', code: newCode, live: true }, problem }, TAB);
+}
+
+test('re-solve, default setting: warns, does not touch the file', async () => {
+  await acceptedDuplicate('900');
+  const state = await tabState();
+  assert.equal(state.sync.state, 'duplicate');
+  assert.equal(repoFiles['LeetCode/Arrays/283_Move_Zeroes.cpp'], 'OLD SOLUTION\n');
+  assert.ok(!requests.some((r) => r.method === 'PUT'));
+});
+
+test('re-solve, popup "Update existing file": replaces the file with an Update commit', async () => {
+  await acceptedDuplicate('901');
+  const res = await send({ type: 'UPLOAD', tabId: TAB, mode: 'update' });
+  assert.equal(res.ok, true);
+  assert.equal(repoFiles['LeetCode/Arrays/283_Move_Zeroes.cpp'], 'NEW SOLUTION\n');
+  const put = requests.find((r) => r.method === 'PUT');
+  assert.equal(put.body.message, 'Update LeetCode: 283 Move Zeroes');
+  assert.equal(put.body.sha, blobSha('OLD SOLUTION\n'));
+  const state = await tabState();
+  assert.equal(state.sync.state, 'updated');
+  assert.equal(state.sync.path, 'LeetCode/Arrays/283_Move_Zeroes.cpp');
+});
+
+test('re-solve, popup "Save as new version": keeps both files (_v2, then _v3)', async () => {
+  await acceptedDuplicate('902');
+  await send({ type: 'UPLOAD', tabId: TAB, mode: 'version' });
+  assert.equal(repoFiles['LeetCode/Arrays/283_Move_Zeroes.cpp'], 'OLD SOLUTION\n');
+  assert.equal(repoFiles['LeetCode/Arrays/283_Move_Zeroes_v2.cpp'], 'NEW SOLUTION\n');
+  assert.equal(requests.find((r) => r.method === 'PUT').body.message, 'Add LeetCode: 283 Move Zeroes (v2)');
+  assert.equal((await tabState()).sync.version, 2);
+
+  await send({ type: 'ACCEPTED', submission: { id: '903', slug: 'move-zeroes', lang: 'cpp', code: 'THIRD', live: true }, problem }, TAB);
+  assert.equal((await tabState()).sync.state, 'duplicate');
+  assert.equal((await tabState()).sync.path, 'LeetCode/Arrays/283_Move_Zeroes_v2.cpp', 'points at the newest version');
+  await send({ type: 'UPLOAD', tabId: TAB, mode: 'version' });
+  assert.equal(repoFiles['LeetCode/Arrays/283_Move_Zeroes_v3.cpp'], 'THIRD\n');
+});
+
+test('re-solve with identical code: no commit at all', async () => {
+  await acceptedDuplicate('904', 'OLD SOLUTION');
+  assert.equal((await tabState()).sync.state, 'identical');
+  assert.ok(!requests.some((r) => r.method === 'PUT'));
+});
+
+test('Settings duplicateAction=update: auto-sync updates the file by itself', async () => {
+  await chrome.storage.local.set({ duplicateAction: 'update' });
+  await acceptedDuplicate('905');
+  assert.equal(repoFiles['LeetCode/Arrays/283_Move_Zeroes.cpp'], 'NEW SOLUTION\n');
+  assert.equal((await tabState()).sync.state, 'updated');
+  assert.equal((await tabState()).sync.auto, true);
+});
+
+test('Settings duplicateAction=version: auto-sync saves _v2 by itself', async () => {
+  await chrome.storage.local.set({ duplicateAction: 'version' });
+  await acceptedDuplicate('906');
+  assert.equal(repoFiles['LeetCode/Arrays/283_Move_Zeroes_v2.cpp'], 'NEW SOLUTION\n');
+});
+
+test('update never clobbers a file that changed on GitHub after the check', async () => {
+  await acceptedDuplicate('907');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    if (init.method === 'PUT') repoFiles['LeetCode/Arrays/283_Move_Zeroes.cpp'] = 'EDITED ON GITHUB\n';
+    return realFetch(url, init);
+  };
+  try {
+    await send({ type: 'UPLOAD', tabId: TAB, mode: 'update' });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.equal(repoFiles['LeetCode/Arrays/283_Move_Zeroes.cpp'], 'EDITED ON GITHUB\n');
+  assert.match((await tabState()).sync.message, /changed on GitHub/);
 });

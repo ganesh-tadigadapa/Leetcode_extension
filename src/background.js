@@ -3,6 +3,10 @@ import {
   planUpload,
   toBase64Utf8,
   ensureTrailingNewline,
+  joinPath,
+  nextVersion,
+  versionedFilename,
+  gfgTopicTags,
 } from './lib/format.js';
 import * as github from './lib/github.js';
 
@@ -13,7 +17,7 @@ const tabKey = (tabId) => `tab:${tabId}`;
 // ---------- settings / persistent state ----------
 
 async function getSettings() {
-  const stored = await chrome.storage.local.get(['token', 'owner', 'repo', 'basePath', 'autoSync']);
+  const stored = await chrome.storage.local.get(['token', 'owner', 'repo', 'basePath', 'gfgBasePath', 'autoSync', 'duplicateAction']);
   const settings = { ...DEFAULT_SETTINGS };
   for (const [k, v] of Object.entries(stored)) if (v !== undefined && v !== '') settings[k] = v;
   return settings;
@@ -60,6 +64,8 @@ async function setBadge(tabId, sync) {
   const map = {
     uploading: ['…', '#6b7280'],
     uploaded: ['✓', '#16a34a'],
+    updated: ['✓', '#16a34a'],
+    identical: ['✓', '#16a34a'],
     duplicate: ['!', '#d97706'],
     error: ['×', '#dc2626'],
   };
@@ -103,7 +109,18 @@ async function testConnection() {
 
 const inFlight = new Set();
 
-async function upload(tabId, { categoryOverride = '', auto = false } = {}) {
+const VERSION_RE = /_v(\d+)\.[^./]+$/i;
+
+// When several files exist for the problem (original + _v2, _v3…), the newest version is the one to update.
+function latestSolution(existing) {
+  const version = (e) => Number(e.path.match(VERSION_RE)?.[1] || 1);
+  return [...existing].sort((a, b) => version(b) - version(a))[0];
+}
+
+// mode: 'create' (normal upload) | 'update' (replace the existing file) | 'version' (save as _vN).
+// An existing file is only ever replaced when mode is 'update' (an explicit click in the popup)
+// or when the user chose duplicateAction = 'update' in Settings for auto-sync.
+async function upload(tabId, { categoryOverride = '', auto = false, mode = 'create' } = {}) {
   const state = await readTab(tabId);
   const submission = state.submission;
   const problem = submission?.problem || state.problem;
@@ -134,27 +151,71 @@ async function upload(tabId, { categoryOverride = '', auto = false } = {}) {
     const repoInfo = await github.getRepo(token, owner, repo);
     const branch = repoInfo.default_branch;
 
-    const existing = await github.findExistingSolution(token, owner, repo, branch, plan);
-    if (existing) {
-      const result = { state: 'duplicate', path: existing.path, url: existing.htmlUrl, submissionId: submission.id };
-      await setSync(tabId, result);
-      await markSynced(submission.id, result);
-      return;
+    const content = ensureTrailingNewline(submission.code);
+    const contentBase64 = toBase64Utf8(content);
+    const existing = await github.findExistingSolutions(token, owner, repo, branch, plan);
+
+    let action = 'create';
+    if (existing.length) {
+      // Same code already committed: nothing to do, and no empty commit.
+      const newSha = await github.gitBlobSha(content);
+      const same = existing.find((e) => e.sha === newSha);
+      if (same) {
+        const result = { state: 'identical', path: same.path, url: same.htmlUrl, submissionId: submission.id };
+        await setSync(tabId, result);
+        await markSynced(submission.id, result);
+        return;
+      }
+      action = mode !== 'create' ? mode : auto ? settings.duplicateAction : 'ask';
+      if (action !== 'update' && action !== 'version') {
+        const target = latestSolution(existing);
+        const result = {
+          state: 'duplicate',
+          path: target.path,
+          url: target.htmlUrl,
+          count: existing.length,
+          submissionId: submission.id,
+        };
+        await setSync(tabId, result);
+        await markSynced(submission.id, result);
+        return;
+      }
     }
 
-    const created = await github.createFile(token, owner, repo, branch, {
-      path: plan.path,
-      contentBase64: toBase64Utf8(ensureTrailingNewline(submission.code)),
-      message: plan.message,
-    });
-    const result = {
-      state: 'uploaded',
-      path: created.path,
-      url: created.htmlUrl,
-      commitUrl: created.commitUrl,
+    let saved;
+    let result;
+    if (action === 'update') {
+      const target = latestSolution(existing);
+      await setSync(tabId, { state: 'uploading', path: target.path, auto, submissionId: submission.id });
+      saved = await github.updateFile(token, owner, repo, branch, {
+        path: target.path,
+        sha: target.sha,
+        contentBase64,
+        message: plan.updateMessage,
+      });
+      result = { state: 'updated' };
+    } else if (action === 'version') {
+      const version = nextVersion(existing.map((e) => e.path));
+      const folder = plan.path.slice(0, plan.path.lastIndexOf('/'));
+      const path = joinPath(folder, versionedFilename(plan.filename, version));
+      await setSync(tabId, { state: 'uploading', path, auto, submissionId: submission.id });
+      saved = await github.createFile(token, owner, repo, branch, {
+        path,
+        contentBase64,
+        message: plan.versionMessage(version),
+      });
+      result = { state: 'uploaded', version };
+    } else {
+      saved = await github.createFile(token, owner, repo, branch, { path: plan.path, contentBase64, message: plan.message });
+      result = { state: 'uploaded' };
+    }
+    Object.assign(result, {
+      path: saved.path,
+      url: saved.htmlUrl,
+      commitUrl: saved.commitUrl,
       auto,
       submissionId: submission.id,
-    };
+    });
     await setSync(tabId, result);
     await markSynced(submission.id, result);
   } catch (e) {
@@ -168,6 +229,40 @@ async function upload(tabId, { categoryOverride = '', auto = false } = {}) {
   } finally {
     inFlight.delete(submission.id);
   }
+}
+
+// ---------- GeeksforGeeks problem details ----------
+
+const gfgProblemCache = new Map(); // slug -> Promise<problem>
+
+export function gfgProblemFromApi(slug, results) {
+  if (!results || !results.problem_name) throw new Error(`Problem "${slug}" not found on GeeksforGeeks`);
+  return {
+    platform: 'gfg',
+    questionId: results.id != null ? String(results.id) : null,
+    questionFrontendId: null,
+    title: String(results.problem_name).trim(),
+    titleSlug: results.slug || slug,
+    difficulty: results.difficulty || results.problem_level_text || null,
+    topicTags: gfgTopicTags(results.tags?.topic_tags),
+  };
+}
+
+function fetchGfgProblem(slug) {
+  if (!/^[A-Za-z0-9_-]+$/.test(slug || '')) return Promise.reject(new Error('Invalid problem slug'));
+  if (!gfgProblemCache.has(slug)) {
+    const p = (async () => {
+      const res = await fetch(`https://practiceapi.geeksforgeeks.org/api/vr/problems/${encodeURIComponent(slug)}/`, {
+        credentials: 'omit',
+      });
+      if (!res.ok) throw new Error(`GeeksforGeeks API HTTP ${res.status}`);
+      const json = await res.json();
+      return gfgProblemFromApi(slug, json.results);
+    })();
+    p.catch(() => gfgProblemCache.delete(slug));
+    gfgProblemCache.set(slug, p);
+  }
+  return gfgProblemCache.get(slug);
 }
 
 // ---------- messages from content script ----------
@@ -230,12 +325,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'ACCEPTED':
       if (fromTab != null) work = onAccepted(fromTab, msg);
       break;
+    case 'GFG_PROBLEM_FETCH':
+      work = fetchGfgProblem(msg.slug);
+      break;
     // popup / options -> background
     case 'UPLOAD':
-      work = upload(msg.tabId, { categoryOverride: msg.category || '', auto: false });
+      work = upload(msg.tabId, { categoryOverride: msg.category || '', auto: false, mode: msg.mode || 'create' });
       break;
     case 'TEST_CONNECTION':
       work = testConnection();
+      break;
+    case 'INJECT':
+      work = injectInto(msg.tabId);
       break;
     default:
       return false;
@@ -257,7 +358,34 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes.token || changes.owner || changes.repo) testConnection();
 });
 
+// ---------- keep already-open LeetCode tabs working ----------
+// Chrome only injects manifest content scripts into pages loaded AFTER the extension is
+// installed/reloaded. Tabs that were already open would silently do nothing until refreshed,
+// so inject the scripts into them directly.
+
+export const GFG_URL_RE = /^https:\/\/(www|practice)\.geeksforgeeks\.org\/problems\//;
+
+async function injectInto(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  if (GFG_URL_RE.test(tab.url || '')) {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/gfg-interceptor.js'], world: 'MAIN' });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/gfg.js'] });
+    return;
+  }
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/interceptor.js'], world: 'MAIN' });
+  await chrome.scripting.executeScript({ target: { tabId }, files: ['src/content/content.js'] });
+}
+
+async function injectIntoOpenLeetCodeTabs() {
+  const tabs = await chrome.tabs.query({
+    url: ['https://leetcode.com/*', 'https://www.geeksforgeeks.org/problems/*', 'https://practice.geeksforgeeks.org/problems/*'],
+  });
+  await Promise.all(tabs.map((tab) => injectInto(tab.id).catch(() => {})));
+}
+
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
+  injectIntoOpenLeetCodeTabs().catch(() => {});
+
   const current = await chrome.storage.local.get(Object.keys(DEFAULT_SETTINGS));
   const missing = {};
   for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) if (current[k] === undefined) missing[k] = v;

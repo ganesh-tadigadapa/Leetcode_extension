@@ -2,12 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>DSA_007 LeetCode Sync — Settings</title>
+  <title>DSA_007 LeetCode + GFG Sync — Settings</title>
   <link rel="stylesheet" href="options.css" />
 </head>
 <body>
   <main>
-    <h1>DSA_007 LeetCode Sync — Settings</h1>
+    <h1>DSA_007 LeetCode + GFG Sync — Settings</h1>
 
     <section class="card">
       <h2>1. Create a fine-grained GitHub token</h2>
@@ -33,9 +33,19 @@
       <div class="grid">
         <label>Owner <input id="owner" required spellcheck="false" /></label>
         <label>Repository <input id="repo" required spellcheck="false" /></label>
-        <label>Folder in repo <input id="basePath" spellcheck="false" /></label>
+        <label>LeetCode folder <input id="basePath" spellcheck="false" /></label>
+        <label>GFG folder <input id="gfgBasePath" spellcheck="false" /></label>
       </div>
       <label class="check"><input id="autoSync" type="checkbox" /> Automatically sync Accepted submissions</label>
+      <label>
+        When auto-sync finds the problem already in the repo (same language)
+        <select id="duplicateAction">
+          <option value="ask">Don't change anything: show a warning and let me choose in the popup</option>
+          <option value="update">Update the existing file with the new solution (old code stays in Git history)</option>
+          <option value="version">Keep both: save the new one as &lt;number&gt;_&lt;title&gt;_v2, _v3, …</option>
+        </select>
+      </label>
+      <p class="muted">An identical resubmission never creates a commit.</p>
       <div class="actions">
         <button type="submit" class="primary">Save &amp; test connection</button>
         <button type="button" id="disconnect">Remove token</button>

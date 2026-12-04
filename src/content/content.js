@@ -4,6 +4,10 @@
 // - On "Accepted", loads the authoritative code/language from LeetCode's GraphQL API and
 //   hands everything to the service worker, which does the GitHub upload.
 (() => {
+  // Guard against double injection (manifest + chrome.scripting into an already-open tab).
+  if (window.__dsa007ContentLoaded) return;
+  window.__dsa007ContentLoaded = true;
+
   const INTERCEPTOR = 'dsa007-interceptor';
   const ACCEPTED = 10; // LeetCode status_code for Accepted
   const LIVE_WINDOW_SEC = 5 * 60; // DOM-detected submissions newer than this count as "just submitted"

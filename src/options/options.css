@@ -16,11 +16,12 @@ h2 { font-size: 15px; margin: 0 0 8px; }
 code { font-size: 12px; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
 a { color: #0969da; }
 label { display: block; margin: 10px 0 0; font-weight: 600; font-size: 13px; }
+select,
 input:not([type=checkbox]) {
   display: block; width: 100%; margin-top: 4px; padding: 7px 9px; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
 }
-.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
 .check { display: flex; align-items: center; gap: 8px; font-weight: 400; }
 .actions { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }

@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS, joinPath } from '../lib/format.js';
+import { DEFAULT_SETTINGS, DUPLICATE_ACTIONS, joinPath } from '../lib/format.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -9,11 +9,13 @@ function setStatus(text, kind = '') {
 }
 
 async function load() {
-  const stored = await chrome.storage.local.get(['token', 'owner', 'repo', 'basePath', 'autoSync', 'connection']);
+  const stored = await chrome.storage.local.get(['token', 'owner', 'repo', 'basePath', 'gfgBasePath', 'autoSync', 'duplicateAction', 'connection']);
   $('owner').value = stored.owner || DEFAULT_SETTINGS.owner;
   $('repo').value = stored.repo || DEFAULT_SETTINGS.repo;
   $('basePath').value = stored.basePath ?? DEFAULT_SETTINGS.basePath;
+  $('gfgBasePath').value = stored.gfgBasePath ?? DEFAULT_SETTINGS.gfgBasePath;
   $('autoSync').checked = stored.autoSync ?? DEFAULT_SETTINGS.autoSync;
+  $('duplicateAction').value = DUPLICATE_ACTIONS.includes(stored.duplicateAction) ? stored.duplicateAction : DEFAULT_SETTINGS.duplicateAction;
   $('token').value = '';
   $('token').placeholder = stored.token ? 'A token is saved — paste a new one to replace it' : 'github_pat_…';
   $('repo-hint').textContent = `${$('owner').value}/${$('repo').value}`;
@@ -36,7 +38,8 @@ $('form').addEventListener('submit', async (e) => {
   const owner = $('owner').value.trim();
   const repo = $('repo').value.trim();
   const basePath = joinPath($('basePath').value.trim());
-  const update = { owner, repo, basePath, autoSync: $('autoSync').checked };
+  const gfgBasePath = joinPath($('gfgBasePath').value.trim());
+  const update = { owner, repo, basePath, gfgBasePath, autoSync: $('autoSync').checked, duplicateAction: $('duplicateAction').value };
 
   if (token) {
     if (!/^(github_pat_|ghp_|gho_|ghu_)[A-Za-z0-9_]+$/.test(token)) {

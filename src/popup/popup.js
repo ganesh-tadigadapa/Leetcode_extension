@@ -47,19 +47,19 @@ function renderProblem(problem) {
   box.className = 'value';
   if (!contentScriptReady) {
     box.classList.add('muted');
-    box.textContent = 'Open a problem on leetcode.com (reload the tab if it was open before the extension was loaded).';
+    box.textContent = 'Open a problem on leetcode.com or geeksforgeeks.org to start.';
     return;
   }
   if (!problem) {
     box.classList.add('muted');
-    box.textContent = 'Open a problem on leetcode.com';
+    box.textContent = 'Open a problem on leetcode.com or geeksforgeeks.org';
     return;
   }
   if (problem.error || !problem.title) {
     box.textContent = problem.error ? `${problem.titleSlug}: ${problem.error}` : `Loading ${problem.titleSlug}…`;
     return;
   }
-  box.append(`${problem.questionFrontendId}. ${problem.title} `);
+  box.append(problem.platform === 'gfg' ? `GFG · ${problem.title} ` : `${problem.questionFrontendId}. ${problem.title} `);
   if (problem.difficulty) box.append(el('span', { className: `diff-${problem.difficulty}` }, `· ${problem.difficulty}`));
   for (const t of problem.topicTags || []) tags.append(el('span', { className: 'tag' }, t.name));
   if ((problem.topicTags || []).length) {
@@ -82,11 +82,11 @@ function renderSubmission(submission) {
   box.append(el('span', { className: good ? 'status-Accepted' : pending ? '' : 'status-bad' }, status));
   const lang = getLanguage(submission.lang);
   if (submission.lang) box.append(` · ${lang ? lang.label : submission.lang}`);
-  if (submission.id) box.append(el('span', { className: 'muted' }, ` · #${submission.id}`));
+  if (submission.id && !String(submission.id).startsWith('gfg-')) box.append(el('span', { className: 'muted' }, ` · #${submission.id}`));
   if (good && !submission.code && !submission.error) box.append(el('div', { className: 'muted' }, 'Loading code…'));
   if (submission.error) box.append(el('div', { className: 'status-bad' }, submission.error));
   if (good && submission.code && !lang) {
-    box.append(el('div', { className: 'status-bad' }, 'This language is not supported (C++, Python, Java, JavaScript, TypeScript).'));
+    box.append(el('div', { className: 'status-bad' }, 'This language is not supported (C++, Python, Java, JavaScript, TypeScript, C).'));
   }
 }
 
@@ -108,7 +108,7 @@ function renderTarget(state, settings) {
   $('path-file').textContent = plan.filename;
   const input = $('category');
   if (categoryEditedFor !== sub.id && document.activeElement !== input) input.value = plan.category;
-  const locked = ['uploading', 'uploaded', 'duplicate'].includes(state.sync?.state);
+  const locked = ['uploading', 'uploaded', 'updated', 'identical'].includes(state.sync?.state);
   input.disabled = locked;
   return plan;
 }
@@ -128,16 +128,25 @@ function renderSync(sync) {
       box.append(`Uploading ${sync.path}…`);
       break;
     case 'uploaded':
+    case 'updated': {
       box.classList.add('ok');
-      box.append(`✓ ${sync.auto ? 'Auto-synced' : 'Uploaded'}: `);
+      const verb = sync.state === 'updated' ? 'Updated' : sync.version ? `Saved as v${sync.version}` : 'Uploaded';
+      box.append(`✓ ${sync.auto ? `Auto-sync · ${verb}` : verb}: `);
       box.append(sync.url ? link(sync.url, sync.path) : sync.path);
       if (sync.commitUrl) box.append(' · ', link(sync.commitUrl, 'commit'));
       break;
+    }
+    case 'identical':
+      box.classList.add('ok');
+      box.append('✓ Already up to date: this exact code is already at ');
+      box.append(sync.url ? link(sync.url, sync.path) : sync.path);
+      box.append('. No commit needed.');
+      break;
     case 'duplicate':
       box.classList.add('warn');
-      box.append('⚠ Duplicate: a solution already exists at ');
+      box.append('⚠ You already have a solution for this problem at ');
       box.append(sync.url ? link(sync.url, sync.path) : sync.path);
-      box.append('. It was NOT overwritten.');
+      box.append('. Nothing was overwritten. Choose what to do with this new solution:');
       break;
     case 'error':
       box.classList.add('err');
@@ -150,18 +159,25 @@ function renderSync(sync) {
 
 function renderUploadButton(state, settings, plan) {
   const btn = $('upload');
+  const alt = $('upload-alt');
   const syncState = state.sync?.state;
-  btn.textContent =
-    syncState === 'uploading' ? 'Uploading…'
-      : syncState === 'uploaded' ? 'Uploaded ✓'
-        : syncState === 'duplicate' ? 'Already in repo'
-          : syncState === 'error' ? 'Retry upload'
-            : 'Upload to GitHub';
-  btn.disabled = !settings.token || !plan || ['uploading', 'uploaded', 'duplicate'].includes(syncState);
+  const labels = {
+    uploading: 'Uploading…',
+    uploaded: 'Uploaded ✓',
+    updated: 'Updated ✓',
+    identical: 'Already up to date ✓',
+    duplicate: 'Update existing file with this solution',
+    error: 'Retry upload',
+  };
+  btn.textContent = labels[syncState] || 'Upload to GitHub';
+  btn.dataset.mode = syncState === 'duplicate' ? 'update' : 'create';
+  btn.disabled = !settings.token || !plan || ['uploading', 'uploaded', 'updated', 'identical'].includes(syncState);
+  alt.hidden = syncState !== 'duplicate';
+  alt.disabled = btn.disabled;
 }
 
 async function render() {
-  const local = await chrome.storage.local.get(['token', 'owner', 'repo', 'basePath', 'autoSync', 'connection']);
+  const local = await chrome.storage.local.get(['token', 'owner', 'repo', 'basePath', 'gfgBasePath', 'autoSync', 'connection']);
   const settings = { ...DEFAULT_SETTINGS };
   for (const [k, v] of Object.entries(local)) if (v !== undefined && v !== '') settings[k] = v;
 
@@ -177,6 +193,15 @@ async function render() {
   renderUploadButton(state, settings, plan);
 }
 
+async function pingContentScript() {
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: 'REFRESH' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function init() {
   const datalist = $('category-list');
   for (const c of CATEGORY_SUGGESTIONS) datalist.append(el('option', { value: c }));
@@ -185,11 +210,11 @@ async function init() {
   tabId = tab?.id ?? null;
 
   if (tabId != null) {
-    try {
-      await chrome.tabs.sendMessage(tabId, { type: 'REFRESH' });
-      contentScriptReady = true;
-    } catch {
-      contentScriptReady = false;
+    contentScriptReady = await pingContentScript();
+    if (!contentScriptReady && /^https:\/\/(leetcode\.com\/|(www|practice)\.geeksforgeeks\.org\/problems\/)/.test(tab.url || '')) {
+      // Tab was open before the extension was (re)loaded: attach to it now, no refresh needed.
+      const res = await chrome.runtime.sendMessage({ type: 'INJECT', tabId }).catch(() => null);
+      if (res?.ok) contentScriptReady = await pingContentScript();
     }
   }
 
@@ -200,14 +225,17 @@ async function init() {
     const state = (await chrome.storage.session.get(key))[key];
     categoryEditedFor = state?.submission?.id ?? null;
   });
-  $('upload').addEventListener('click', async () => {
+  const startUpload = async (mode) => {
     const btn = $('upload');
     btn.disabled = true;
+    $('upload-alt').disabled = true;
     btn.textContent = 'Uploading…';
-    const res = await chrome.runtime.sendMessage({ type: 'UPLOAD', tabId, category: $('category').value.trim() });
+    const res = await chrome.runtime.sendMessage({ type: 'UPLOAD', tabId, mode, category: $('category').value.trim() });
     await render();
     if (res && !res.ok) renderSync({ state: 'error', message: res.error });
-  });
+  };
+  $('upload').addEventListener('click', () => startUpload($('upload').dataset.mode || 'create'));
+  $('upload-alt').addEventListener('click', () => startUpload('version'));
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' || (area === 'session' && changes[`tab:${tabId}`])) render();

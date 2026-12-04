@@ -8,6 +8,8 @@ import {
   toBase64Utf8,
   commitMessage,
   sanitizeFolder,
+  versionedFilename,
+  nextVersion,
   ensureTrailingNewline,
 } from '../src/lib/format.js';
 
@@ -82,4 +84,10 @@ test('UTF-8 safe base64', () => {
   assert.equal(Buffer.from(toBase64Utf8(big), 'base64').toString('utf8'), big);
   assert.equal(ensureTrailingNewline('a'), 'a\n');
   assert.equal(ensureTrailingNewline('a\n'), 'a\n');
+});
+
+test('versioned filenames for re-solved problems', () => {
+  assert.equal(versionedFilename('268_Missing_Number.cpp', 2), '268_Missing_Number_v2.cpp');
+  assert.equal(nextVersion(['LeetCode/Binary_Search/268_Missing_Number.cpp']), 2);
+  assert.equal(nextVersion(['a/268_Missing_Number.cpp', 'a/268_Missing_Number_v2.cpp', 'b/268_Missing_Number_v5.cpp']), 6);
 });
