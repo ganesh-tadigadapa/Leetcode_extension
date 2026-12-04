@@ -79,6 +79,16 @@ globalThis.fetch = async (url, init = {}) => {
     return json(200, { truncated: false, tree: Object.entries(repoFiles).map(([path, text]) => ({ path, type: 'blob', sha: blobSha(text) })) });
   }
   const m = u.pathname.match(/^\/repos\/ganesh-tadigadapa\/DSA_007\/contents\/(.+)$/);
+  if (m && method === 'GET') {
+    const path = decodeURIComponent(m[1]);
+    if (repoFiles[path] == null) return json(404, { message: 'Not Found' });
+    return json(200, {
+      path,
+      sha: blobSha(repoFiles[path]),
+      content: Buffer.from(repoFiles[path], 'utf8').toString('base64'),
+      html_url: `https://github.com/ganesh-tadigadapa/DSA_007/blob/main/${path}`,
+    });
+  }
   if (m && method === 'PUT') {
     const path = decodeURIComponent(m[1]);
     const body = JSON.parse(init.body);
@@ -143,6 +153,7 @@ test('auto-sync: Accepted submission is committed to LeetCode/Arrays/283_Move_Ze
 });
 
 test('duplicate: existing solution (even in another folder) is not overwritten', async () => {
+  await chrome.storage.local.set({ duplicateAction: 'ask' });
   repoFiles['LeetCode/Two_Pointers/283_Move_Zeroes.cpp'] = 'old';
   await send({ type: 'PROBLEM', problem }, TAB);
   await send({ type: 'ACCEPTED', submission: { id: '222', slug: 'move-zeroes', lang: 'cpp', code, live: true }, problem }, TAB);
@@ -217,7 +228,8 @@ async function acceptedDuplicate(id, newCode = 'NEW SOLUTION') {
   await send({ type: 'ACCEPTED', submission: { id, slug: 'move-zeroes', lang: 'cpp', code: newCode, live: true }, problem }, TAB);
 }
 
-test('re-solve, default setting: warns, does not touch the file', async () => {
+test('re-solve, duplicateAction=ask: warns, does not touch the file', async () => {
+  await chrome.storage.local.set({ duplicateAction: 'ask' });
   await acceptedDuplicate('900');
   const state = await tabState();
   assert.equal(state.sync.state, 'duplicate');
@@ -239,6 +251,7 @@ test('re-solve, popup "Update existing file": replaces the file with an Update c
 });
 
 test('re-solve, popup "Save as new version": keeps both files (_v2, then _v3)', async () => {
+  await chrome.storage.local.set({ duplicateAction: 'ask' });
   await acceptedDuplicate('902');
   await send({ type: 'UPLOAD', tabId: TAB, mode: 'version' });
   assert.equal(repoFiles['LeetCode/Arrays/283_Move_Zeroes.cpp'], 'OLD SOLUTION\n');
@@ -287,4 +300,115 @@ test('update never clobbers a file that changed on GitHub after the check', asyn
   }
   assert.equal(repoFiles['LeetCode/Arrays/283_Move_Zeroes.cpp'], 'EDITED ON GITHUB\n');
   assert.match((await tabState()).sync.message, /changed on GitHub/);
+});
+
+// ---------- default: same file, old approach commented out, only for a different solution ----------
+
+const FILE = 'LeetCode/Arrays/283_Move_Zeroes.cpp';
+const brute = `class Solution {
+public:
+    void moveZeroes(vector<int>& nums) {
+        for (int i = 0; i < nums.size(); i++)
+            for (int j = 0; j + 1 < nums.size(); j++)
+                if (nums[j] == 0) swap(nums[j], nums[j + 1]);
+    }
+};`;
+const twoPointer = `class Solution {
+public:
+    void moveZeroes(vector<int>& nums) {
+        int k = 0;
+        for (int x : nums) if (x != 0) nums[k++] = x;
+        while (k < nums.size()) nums[k++] = 0;
+    }
+};`;
+const swapPointer = `class Solution {
+public:
+    void moveZeroes(vector<int>& nums) {
+        for (int l = 0, r = 0; r < nums.size(); r++) {
+            if (nums[r] != 0) {
+                swap(nums[l], nums[r]);
+                l++;
+            }
+        }
+    }
+};`;
+
+async function resubmit(id, newCode) {
+  await send({ type: 'PROBLEM', problem }, TAB);
+  await send({ type: 'ACCEPTED', submission: { id, slug: 'move-zeroes', lang: 'cpp', code: newCode, live: true }, problem }, TAB);
+}
+
+test('default: a different approach is added to the same file, old one commented out', async () => {
+  repoFiles[FILE] = `${brute}\n`;
+  await resubmit('1001', twoPointer);
+
+  const text = repoFiles[FILE];
+  assert.match(text, /^\/\/ ===== Approach 1 · Time: O\(n\^2\) =====\n\/\/ class Solution \{\n\/\/ public:/);
+  assert.match(text, /\n\n\/\/ ===== Approach 2 · Time: O\(n\) · \d{4}-\d{2}-\d{2} =====\nclass Solution \{\npublic:\n    void moveZeroes/);
+  assert.ok(text.endsWith(`${twoPointer}\n`), 'new solution is live (uncommented) at the bottom');
+  assert.equal(Object.keys(repoFiles).filter((p) => p.startsWith('LeetCode/')).length, 1, 'no extra files');
+  const put = requests.find((r) => r.method === 'PUT');
+  assert.equal(put.body.message, 'Add LeetCode: 283 Move Zeroes (approach 2, O(n))');
+  assert.equal(put.body.sha, blobSha(`${brute}\n`));
+  const state = await tabState();
+  assert.equal(state.sync.state, 'appended');
+  assert.equal(state.sync.approach, 2);
+  assert.equal(state.sync.auto, true);
+  assert.equal(badges[TAB], '+');
+});
+
+test('default: different approach with the SAME time complexity is still added', async () => {
+  repoFiles[FILE] = `${twoPointer}\n`;
+  await resubmit('1002', swapPointer);
+  const text = repoFiles[FILE];
+  assert.match(text, /Approach 1 · Time: O\(n\)/);
+  assert.match(text, /Approach 2 · Time: O\(n\)/);
+  assert.equal((await tabState()).sync.state, 'appended');
+});
+
+test('default: same solution with small edits (renamed variable, ++) is not added again', async () => {
+  repoFiles[FILE] = `${twoPointer}\n`;
+  await resubmit('1003', twoPointer.replace(/\bk\b/g, 'pos').replace('nums[pos++] = x', 'nums[pos++] = x; // keep order'));
+  assert.equal(repoFiles[FILE], `${twoPointer}\n`);
+  assert.ok(!requests.some((r) => r.method === 'PUT'));
+  const state = await tabState();
+  assert.equal(state.sync.state, 'same-approach');
+  assert.equal(state.sync.approach, 1);
+});
+
+test('default: third approach -> 1 and 2 commented, 3 live; resubmitting approach 1 changes nothing', async () => {
+  repoFiles[FILE] = `${brute}\n`;
+  await resubmit('1004', twoPointer);
+  await resubmit('1005', swapPointer);
+  const text = repoFiles[FILE];
+  assert.equal((text.match(/===== Approach \d/g) || []).length, 3);
+  assert.ok(text.endsWith(`${swapPointer}\n`));
+  // Approach 1 and 2 bodies are fully commented out
+  const beforeLive = text.slice(0, text.indexOf('// ===== Approach 3'));
+  for (const line of beforeLive.split('\n').filter(Boolean)) assert.ok(line.startsWith('//'), line);
+
+  const puts = requests.filter((r) => r.method === 'PUT').length;
+  await resubmit('1006', brute); // the old brute force again
+  assert.equal(requests.filter((r) => r.method === 'PUT').length, puts);
+  assert.equal((await tabState()).sync.state, 'same-approach');
+  assert.equal((await tabState()).sync.approach, 1);
+});
+
+test('default: identical resubmission of the live approach makes no commit', async () => {
+  repoFiles[FILE] = `${brute}\n`;
+  await resubmit('1007', twoPointer);
+  const puts = requests.filter((r) => r.method === 'PUT').length;
+  await resubmit('1008', twoPointer);
+  assert.equal(requests.filter((r) => r.method === 'PUT').length, puts);
+});
+
+test('popup "Add to the same file" works when Settings say ask', async () => {
+  await chrome.storage.local.set({ duplicateAction: 'ask' });
+  repoFiles[FILE] = `${brute}\n`;
+  await resubmit('1009', twoPointer);
+  assert.equal((await tabState()).sync.state, 'duplicate');
+  const res = await send({ type: 'UPLOAD', tabId: TAB, mode: 'append' });
+  assert.equal(res.ok, true);
+  assert.equal((await tabState()).sync.state, 'appended');
+  assert.ok(repoFiles[FILE].endsWith(`${twoPointer}\n`));
 });

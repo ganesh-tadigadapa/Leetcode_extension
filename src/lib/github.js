@@ -125,6 +125,25 @@ export async function findExistingSolutions(token, owner, repo, branch, { basePa
   return [];
 }
 
+function decodeBase64Utf8(b64) {
+  const binary = atob(String(b64 || '').replace(/\s+/g, ''));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+// Current text + blob sha of a file, or null if it doesn't exist.
+export async function getFileText(token, owner, repo, branch, path) {
+  const data = await getContent(token, owner, repo, branch, path);
+  if (!data || Array.isArray(data)) return null;
+  let b64 = data.content;
+  if (!b64 && data.sha) {
+    // Files over 1 MB come back without content: read the blob instead.
+    b64 = (await request(token, 'GET', `/repos/${enc(owner)}/${enc(repo)}/git/blobs/${enc(data.sha)}`)).content;
+  }
+  return { text: decodeBase64Utf8(b64), sha: data.sha, htmlUrl: data.html_url };
+}
+
 // Replaces an existing file. Only called after an explicit user action, or when the user has
 // chosen "update automatically" in Settings. `sha` must be the current blob sha; if the file
 // changed on GitHub in the meantime, GitHub rejects the write (409) instead of clobbering it.

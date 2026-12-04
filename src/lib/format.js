@@ -8,12 +8,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   gfgBasePath: 'GeeksforGeeks',
   autoSync: true,
   // What to do when an Accepted solution for the same problem + language is already in the repo:
-  // 'ask' (show a warning, never overwrite automatically), 'update' (replace the file),
-  // 'version' (save alongside it as <number>_<title>_v2.<ext>).
-  duplicateAction: 'ask',
+  // 'append' (same file: comment out the old approach(es) and add the new one below, only if it
+  // is a different solution), 'ask' (show a warning, change nothing), 'update' (replace the
+  // file), 'version' (save alongside it as <number>_<title>_v2.<ext>).
+  duplicateAction: 'append',
 });
 
-export const DUPLICATE_ACTIONS = ['ask', 'update', 'version'];
+export const DUPLICATE_ACTIONS = ['append', 'ask', 'update', 'version'];
 
 // LeetCode language slugs (as returned by the submit/check APIs and GraphQL `lang.name`).
 const LANGUAGES = {
@@ -320,6 +321,7 @@ export function planUpload({ problem, submission, settings, categoryOverride }) 
     message: commitMessage(problem.questionFrontendId, problem.title),
     updateMessage: commitMessage(problem.questionFrontendId, problem.title, 'Update'),
     versionMessage: (v) => commitMessage(problem.questionFrontendId, problem.title, 'Add', ` (v${v})`),
+    approachMessage: (n, tc) => commitMessage(problem.questionFrontendId, problem.title, 'Add', ` (approach ${n}, ${tc})`),
   };
 }
 
@@ -348,5 +350,6 @@ function planGfgUpload({ problem, lang, settings, categoryOverride }) {
     message: gfgCommitMessage(problem.title),
     updateMessage: gfgCommitMessage(problem.title, 'Update'),
     versionMessage: (v) => gfgCommitMessage(problem.title, 'Add', ` (v${v})`),
+    approachMessage: (n, tc) => gfgCommitMessage(problem.title, 'Add', ` (approach ${n}, ${tc})`),
   };
 }

@@ -40,12 +40,13 @@
       <label>
         When auto-sync finds the problem already in the repo (same language)
         <select id="duplicateAction">
+          <option value="append">Same file: comment out the old solution and add the new one below (only if it's a different approach)</option>
           <option value="ask">Don't change anything: show a warning and let me choose in the popup</option>
           <option value="update">Update the existing file with the new solution (old code stays in Git history)</option>
           <option value="version">Keep both: save the new one as &lt;number&gt;_&lt;title&gt;_v2, _v3, …</option>
         </select>
       </label>
-      <p class="muted">An identical resubmission never creates a commit.</p>
+      <p class="muted">An identical resubmission never creates a commit. With “Same file”, the same code with only small edits (renamed variables, formatting) is not added again. Each approach is labelled with its time complexity: write a comment like <code>// TC: O(n log n)</code> in your code to set it yourself, otherwise it is estimated from the code.</p>
       <div class="actions">
         <button type="submit" class="primary">Save &amp; test connection</button>
         <button type="button" id="disconnect">Remove token</button>

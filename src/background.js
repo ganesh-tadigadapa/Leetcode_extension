@@ -8,6 +8,7 @@ import {
   versionedFilename,
   gfgTopicTags,
 } from './lib/format.js';
+import { addApproach } from './lib/complexity.js';
 import * as github from './lib/github.js';
 
 const SYNCED_KEY = 'syncedSubmissions';
@@ -65,7 +66,9 @@ async function setBadge(tabId, sync) {
     uploading: ['…', '#6b7280'],
     uploaded: ['✓', '#16a34a'],
     updated: ['✓', '#16a34a'],
+    appended: ['+', '#16a34a'],
     identical: ['✓', '#16a34a'],
+    'same-approach': ['✓', '#16a34a'],
     duplicate: ['!', '#d97706'],
     error: ['×', '#dc2626'],
   };
@@ -117,9 +120,15 @@ function latestSolution(existing) {
   return [...existing].sort((a, b) => version(b) - version(a))[0];
 }
 
-// mode: 'create' (normal upload) | 'update' (replace the existing file) | 'version' (save as _vN).
-// An existing file is only ever replaced when mode is 'update' (an explicit click in the popup)
-// or when the user chose duplicateAction = 'update' in Settings for auto-sync.
+function today() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// mode: 'create' (normal upload) | 'append' (add as a new approach in the same file)
+//     | 'update' (replace the existing file) | 'version' (save as _vN).
+// When the problem is already in the repo and mode is 'create', the Settings choice
+// (duplicateAction, default 'append') decides. Only 'update' ever drops the old code from the file.
 async function upload(tabId, { categoryOverride = '', auto = false, mode = 'create' } = {}) {
   const state = await readTab(tabId);
   const submission = state.submission;
@@ -166,8 +175,8 @@ async function upload(tabId, { categoryOverride = '', auto = false, mode = 'crea
         await markSynced(submission.id, result);
         return;
       }
-      action = mode !== 'create' ? mode : auto ? settings.duplicateAction : 'ask';
-      if (action !== 'update' && action !== 'version') {
+      action = mode !== 'create' ? mode : settings.duplicateAction;
+      if (!['append', 'update', 'version'].includes(action)) {
         const target = latestSolution(existing);
         const result = {
           state: 'duplicate',
@@ -184,7 +193,36 @@ async function upload(tabId, { categoryOverride = '', auto = false, mode = 'crea
 
     let saved;
     let result;
-    if (action === 'update') {
+    if (action === 'append') {
+      // Same file: old approach(es) get commented out and the new one goes below, but only when
+      // it really is a different solution (not the same code with small edits).
+      const target = latestSolution(existing);
+      const file = await github.getFileText(token, owner, repo, branch, target.path);
+      if (!file) throw new Error(`Could not read ${target.path} from GitHub. Try again.`);
+      const merged = addApproach(file.text, submission.code, plan.ext, { date: today() });
+      if (merged.same) {
+        const same = {
+          state: 'same-approach',
+          path: target.path,
+          url: target.htmlUrl,
+          approach: merged.approach,
+          tc: merged.tc,
+          auto,
+          submissionId: submission.id,
+        };
+        await setSync(tabId, same);
+        await markSynced(submission.id, same);
+        return;
+      }
+      await setSync(tabId, { state: 'uploading', path: target.path, auto, submissionId: submission.id });
+      saved = await github.updateFile(token, owner, repo, branch, {
+        path: target.path,
+        sha: file.sha,
+        contentBase64: toBase64Utf8(merged.content),
+        message: plan.approachMessage(merged.approach, merged.tc),
+      });
+      result = { state: 'appended', approach: merged.approach, tc: merged.tc };
+    } else if (action === 'update') {
       const target = latestSolution(existing);
       await setSync(tabId, { state: 'uploading', path: target.path, auto, submissionId: submission.id });
       saved = await github.updateFile(token, owner, repo, branch, {
@@ -385,6 +423,16 @@ async function injectIntoOpenLeetCodeTabs() {
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   injectIntoOpenLeetCodeTabs().catch(() => {});
+
+  // One-time switch of the old default ('ask') to the new default ('append'). A choice made
+  // after this in Settings is kept.
+  const { duplicateAction, appendDefaultApplied } = await chrome.storage.local.get(['duplicateAction', 'appendDefaultApplied']);
+  if (!appendDefaultApplied) {
+    await chrome.storage.local.set({
+      appendDefaultApplied: true,
+      ...(duplicateAction === 'ask' ? { duplicateAction: 'append' } : {}),
+    });
+  }
 
   const current = await chrome.storage.local.get(Object.keys(DEFAULT_SETTINGS));
   const missing = {};
