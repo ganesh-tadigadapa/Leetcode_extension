@@ -1,4 +1,7 @@
 import { DEFAULT_SETTINGS, CATEGORY_SUGGESTIONS, categorize, planUpload, getLanguage } from '../lib/format.js';
+import { estimateTimeComplexity } from '../lib/complexity.js';
+
+const LOCKED = ['uploading', 'uploaded', 'updated', 'appended', 'identical', 'same-approach'];
 
 const $ = (id) => document.getElementById(id);
 
@@ -108,8 +111,8 @@ function renderTarget(state, settings) {
   $('path-file').textContent = plan.filename;
   const input = $('category');
   if (categoryEditedFor !== sub.id && document.activeElement !== input) input.value = plan.category;
-  const locked = ['uploading', 'uploaded', 'updated', 'identical'].includes(state.sync?.state);
-  input.disabled = locked;
+  input.disabled = LOCKED.includes(state.sync?.state);
+  $('tc').textContent = `Time complexity (est.): ${estimateTimeComplexity(sub.code, plan.ext)}`;
   return plan;
 }
 
@@ -136,6 +139,19 @@ function renderSync(sync) {
       if (sync.commitUrl) box.append(' · ', link(sync.commitUrl, 'commit'));
       break;
     }
+    case 'appended':
+      box.classList.add('ok');
+      box.append(`✓ ${sync.auto ? 'Auto-sync · ' : ''}Different approach: added as Approach ${sync.approach} (${sync.tc}) in `);
+      box.append(sync.url ? link(sync.url, sync.path) : sync.path);
+      box.append('. Earlier approaches are kept above it as comments.');
+      if (sync.commitUrl) box.append(' · ', link(sync.commitUrl, 'commit'));
+      break;
+    case 'same-approach':
+      box.classList.add('ok');
+      box.append(`✓ Same solution as Approach ${sync.approach} (${sync.tc}) already in `);
+      box.append(sync.url ? link(sync.url, sync.path) : sync.path);
+      box.append('. Nothing changed.');
+      break;
     case 'identical':
       box.classList.add('ok');
       box.append('✓ Already up to date: this exact code is already at ');
@@ -165,13 +181,15 @@ function renderUploadButton(state, settings, plan) {
     uploading: 'Uploading…',
     uploaded: 'Uploaded ✓',
     updated: 'Updated ✓',
+    appended: 'Added as new approach ✓',
     identical: 'Already up to date ✓',
-    duplicate: 'Update existing file with this solution',
+    'same-approach': 'Already saved ✓',
+    duplicate: 'Add to the same file as a new approach',
     error: 'Retry upload',
   };
   btn.textContent = labels[syncState] || 'Upload to GitHub';
-  btn.dataset.mode = syncState === 'duplicate' ? 'update' : 'create';
-  btn.disabled = !settings.token || !plan || ['uploading', 'uploaded', 'updated', 'identical'].includes(syncState);
+  btn.dataset.mode = syncState === 'duplicate' ? 'append' : 'create';
+  btn.disabled = !settings.token || !plan || LOCKED.includes(syncState);
   alt.hidden = syncState !== 'duplicate';
   alt.disabled = btn.disabled;
 }

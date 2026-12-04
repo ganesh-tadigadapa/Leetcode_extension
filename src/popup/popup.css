@@ -39,6 +39,7 @@ h1 { font-size: 14px; margin: 0; flex: 1; }
 .row .label { margin: 0; }
 .value { word-break: break-word; }
 .muted { color: var(--muted); }
+.tc { font-size: 11px; margin-top: 4px; }
 .row .value { display: flex; align-items: center; gap: 6px; text-align: right; }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }

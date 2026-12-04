@@ -47,10 +47,40 @@ GeeksforGeeks/Arrays/Second_Largest.cpp      commit: "Add GFG: Second Largest"
 | `src/lib/format.js` | Maps tags to folders, builds filenames, maps languages to extensions (C++ `.cpp`, Python `.py`, Java `.java`, JavaScript `.js`, TypeScript `.ts`). |
 | `src/popup/` | Shows GitHub status, the auto-sync toggle, the current problem, the submission status, the target path (folder is editable before a manual upload) and the Upload button. |
 
-### Duplicates are never overwritten
-Before each upload the extension lists the repo tree. If any file under `LeetCode/` already has the same
-problem number and extension, even in a different folder, the upload stops and shows a ⚠ duplicate warning with a link.
-The create call never sends a `sha`, so GitHub itself also refuses to replace an existing file.
+### Re-solving a problem: every approach in one file
+Before each upload the extension lists the repo tree and looks for a solution with the same problem number
+(GFG: title) and extension, even in a different folder. If one exists, by default (Settings → *Same file*):
+
+- **Different approach** → the old code is commented out and the new one is added below it in the **same file**.
+  This happens even when the time complexity is the same, as long as the code is really different.
+- **Same solution** (identical, or only small edits: renamed variables, `i++` → `++i`, formatting, comments; at most
+  ~12% of the tokens changed) → nothing is committed, and the popup says which approach it matches. It is compared against
+  **every** approach in the file, not just the latest one.
+
+```cpp
+// ===== Approach 1 · Time: O(n^2) =====
+// class Solution {
+// public:
+//     ...
+// };
+
+// ===== Approach 2 · Time: O(n) · 2026-12-05 =====
+class Solution {
+public:
+    ...
+};
+```
+Commit: `Add LeetCode: 283 Move Zeroes (approach 2, O(n))`. Python files use `#`. The first upload of a problem stays plain code.
+
+**Time complexity label.** Write it yourself with a comment such as `// TC: O(n log n)` (or `# Time Complexity: O(n^2)`).
+Without one, it is estimated from the code (`src/lib/complexity.js`): loop nesting, constant / halving / binary-search loops,
+sliding-window and monotonic-stack loops (amortized), `sort`, heaps and ordered sets/maps, and recursion
+(linear, divide & conquer, tree/graph/grid DFS, memoized DP, branching → `O(2^n)`, permutations → `O(n!)`).
+It is a best-effort estimate. It labels approaches and does not decide whether one gets saved.
+
+The other Settings choices still exist: *ask* (warn, change nothing), *update* (replace the file; old code stays in Git
+history) and *version* (separate `_v2`, `_v3` files). A file is only ever written with the `sha` GitHub reported, so a
+file that changed on GitHub in the meantime is never clobbered.
 
 ### Category rules
 The first matching specific technique wins. The order is Linked_List, Trie, Segment_Tree, Trees, Graphs, Dynamic_Programming,
