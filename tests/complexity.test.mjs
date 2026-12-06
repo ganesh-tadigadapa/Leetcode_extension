@@ -62,6 +62,61 @@ test('same solution vs different approach', () => {
   assert.ok(!isSameSolution(a, b, 'cpp'), 'same O(n), different approach');
 });
 
+test('same solution: one extra variable plus renames is still the same approach', () => {
+  const linear = `class Solution {
+public:
+    int search(vector<int>& nums, int target) {
+        for (int i = 0; i < nums.size(); i++) {
+            if (nums[i] == target) return i;
+        }
+        return -1;
+    }
+};`;
+  const withN = linear
+    .replace('        for', '        int n = nums.size();\n        for')
+    .replace('i < nums.size()', 'i < n');
+  assert.ok(isSameSolution(linear, withN, 'cpp'), 'added int n = nums.size()');
+  const renamed = withN.replace(/\bnums\b/g, 'arr').replace(/\bi\b/g, 'idx').replace(/\btarget\b/g, 'k');
+  assert.ok(isSameSolution(linear, renamed, 'cpp'), 'extra variable and every name changed');
+
+  const binary = `class Solution {
+public:
+    int search(vector<int>& nums, int target) {
+        int lo = 0, hi = nums.size() - 1;
+        while (lo <= hi) {
+            int mid = lo + (hi - lo) / 2;
+            if (nums[mid] == target) return mid;
+            if (nums[mid] < target) lo = mid + 1;
+            else hi = mid - 1;
+        }
+        return -1;
+    }
+};`;
+  assert.ok(!isSameSolution(linear, binary, 'cpp'), 'linear vs binary search');
+  assert.ok(!isSameSolution(withN, binary, 'cpp'), 'linear (with n) vs binary search');
+});
+
+test('same solution: Python brute force vs hash map stay different, renames do not', () => {
+  const brute = `class Solution:
+    def twoSum(self, nums, target):
+        for i in range(len(nums)):
+            for j in range(i + 1, len(nums)):
+                if nums[i] + nums[j] == target:
+                    return [i, j]
+`;
+  const hashed = `class Solution:
+    def twoSum(self, nums, target):
+        seen = {}
+        for i, x in enumerate(nums):
+            if target - x in seen:
+                return [seen[target - x], i]
+            seen[x] = i
+`;
+  const n = brute.replace('        for i', '        n = len(nums)\n        for i').replace(/len\(nums\)\)/g, 'n)');
+  assert.ok(isSameSolution(brute, n, 'py'), 'added n = len(nums)');
+  assert.ok(!isSameSolution(brute, hashed, 'py'), 'nested loops vs hash map');
+});
+
 test('addApproach: legacy plain file -> two headed approaches; Python uses #', () => {
   const old = 'class Solution:\n    def f(self, a):\n        return sorted(a)[0]\n';
   const neu = 'class Solution:\n    def f(self, a):\n        return min(a)\n';

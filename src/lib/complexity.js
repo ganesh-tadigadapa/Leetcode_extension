@@ -521,20 +521,38 @@ function lcs(a, b) {
 // boilerplate can't make two short but different solutions look alike.
 export const SMALL_EDIT_SHARE = 0.12;
 
+// Keywords, primitive types and library names carry the shape of an algorithm, so they are
+// compared as-is. Everything else is a local name and is compared only as "some identifier".
+const LITERAL_WORDS = new Set([
+  // C / C++ / Java / JS / TS
+  'auto', 'bool', 'boolean', 'break', 'case', 'catch', 'char', 'class', 'const', 'continue',
+  'default', 'delete', 'do', 'double', 'else', 'enum', 'extends', 'false', 'final', 'float',
+  'for', 'function', 'if', 'implements', 'import', 'int', 'let', 'long', 'new', 'null',
+  'nullptr', 'of', 'private', 'protected', 'public', 'return', 'short', 'signed', 'static',
+  'struct', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'undefined', 'unsigned', 'using',
+  'var', 'void', 'while', 'yield', 'namespace', 'std', 'size_t', 'Integer', 'String', 'Long',
+  'Character', 'Boolean', 'number', 'string', 'vector', 'array', 'pair', 'map', 'set',
+  'unordered_map', 'unordered_set', 'multiset', 'multimap', 'stack', 'queue', 'deque',
+  'priority_queue', 'list', 'List', 'ArrayList', 'LinkedList', 'Map', 'HashMap', 'TreeMap',
+  'Set', 'HashSet', 'TreeSet', 'Deque', 'ArrayDeque', 'Queue', 'Stack', 'PriorityQueue',
+  'INT_MAX', 'INT_MIN', 'LLONG_MAX', 'LLONG_MIN',
+  // Python
+  'and', 'as', 'def', 'elif', 'except', 'from', 'global', 'in', 'is', 'lambda', 'None',
+  'nonlocal', 'not', 'or', 'pass', 'raise', 'self', 'True', 'False', 'with', 'dict', 'tuple',
+]);
+
 export function isSameSolution(oldCode, newCode, ext) {
   const a = tokens(oldCode, ext);
   const b = tokens(newCode, ext);
   if (a.join(' ') === b.join(' ')) return true;
-  // Rename-insensitive: variables map to their first-seen index. Function / method names
+  // Rename-insensitive: every local name becomes the same placeholder. Numbering names by
+  // first appearance would let one extra variable near the top (int n = nums.size();)
+  // renumber everything after it and look like a rewrite. Function / method names
   // (followed by "(" or after ".") are kept, so sorted(a) and min(a) stay different.
-  const canon = (ts) => {
-    const ids = new Map();
-    return ts.map((t, i) => {
-      if (!/^[A-Za-z_]/.test(t) || ts[i + 1] === '(' || ts[i - 1] === '.') return t;
-      if (!ids.has(t)) ids.set(t, ids.size);
-      return `#${ids.get(t)}`;
-    });
-  };
+  const canon = (ts) => ts.map((t, i) => {
+    if (!/^[A-Za-z_]/.test(t) || LITERAL_WORDS.has(t) || ts[i + 1] === '(' || ts[i - 1] === '.') return t;
+    return '#';
+  });
   const ca = canon(a);
   const cb = canon(b);
   const changed = ca.length + cb.length - 2 * lcs(ca, cb);
