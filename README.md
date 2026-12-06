@@ -1,7 +1,7 @@
 # DSA_007 LeetCode + GFG Sync
 
-Chrome (Manifest V3) extension that commits your **Accepted** LeetCode solutions to
-[`ganesh-tadigadapa/DSA_007`](https://github.com/ganesh-tadigadapa/DSA_007) under `LeetCode/<Category>/`:
+Chrome (Manifest V3) extension that commits your **Accepted** LeetCode and GeeksforGeeks solutions to
+[`ganesh-tadigadapa/DSA_007`](https://github.com/ganesh-tadigadapa/DSA_007). LeetCode solutions go under `LeetCode/<Category>/`:
 
 ```
 LeetCode/Arrays/283_Move_Zeroes.cpp      commit: "Add LeetCode: 283 Move Zeroes"
@@ -21,8 +21,22 @@ npm run build        # generates icons, validates manifest, runs tests, writes d
    - Go to https://github.com/settings/personal-access-tokens/new.
    - Under **Repository access**, choose *Only select repositories* and pick `ganesh-tadigadapa/DSA_007`.
    - Under **Repository permissions**, set **Contents** to *Read and write*. Leave everything else as *No access*.
-4. Paste the token and click **Save & test connection**.
-5. Reload any LeetCode tabs that were already open.
+4. Paste the token and click **Save & test connection**. The owner and repository fields default to
+   `ganesh-tadigadapa` / `DSA_007`. Change them if you want the solutions in your own repo.
+
+LeetCode and GFG problem tabs that were already open get the scripts injected when the extension is installed
+or reloaded, so you don't have to refresh them. If the popup still shows nothing, a page refresh fixes it.
+
+## Permissions
+
+| Permission | Why |
+|---|---|
+| `storage` | Keeps the token and settings in `chrome.storage.local`. They are not synced to your Google account. |
+| `scripting` | Injects the content scripts into LeetCode/GFG tabs that were open before install. |
+| `api.github.com` | Reads the repo tree and commits files through the Contents API. The token is only sent here. |
+| `leetcode.com` | Watches submissions and reads the problem and the accepted code through LeetCode's GraphQL API. |
+| `www.` / `practice.geeksforgeeks.org` | Same thing for GFG problem pages. |
+| `practiceapi.geeksforgeeks.org` | Gets the title, difficulty and topic tags of a GFG problem. |
 
 ## GeeksforGeeks
 
