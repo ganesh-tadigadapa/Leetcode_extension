@@ -1,8 +1,8 @@
 {
   "name": "dsa007-leetcode-sync",
-  "version": "1.0.0",
+  "version": "1.3.0",
   "private": true,
-  "description": "Chrome MV3 extension that commits Accepted LeetCode solutions to ganesh-tadigadapa/DSA_007",
+  "description": "Chrome MV3 extension that commits Accepted LeetCode and GeeksforGeeks solutions to ganesh-tadigadapa/DSA_007",
   "type": "module",
   "scripts": {
     "icons": "node scripts/make-icons.mjs",
